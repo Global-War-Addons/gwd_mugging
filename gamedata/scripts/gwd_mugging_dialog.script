@@ -1,0 +1,147 @@
+-- gwd_mugging_dialog - conditions and actions of the dialogs of the mugging (configs\gameplay\gwd_mugging_dialogs.xml).
+--
+-- Two dialogs share these functions:
+--   gwd_mugging_demand - the START dialog of the robber commander (gwd_mugging_main sets it with set_start_dialog and
+--                        opens the talk): the first phrase is his demand;
+--   gwd_mugging_reopen - a topic of the player (global_dialogs, mod_info_portions_gwd_mugging.xml): if the talk was closed
+--                        before the end, the player can ask the robber again what he wants.
+-- Only the robber of the running mugging (state "dialog") passes the conditions, anybody else never sees the dialogs.
+--
+-- The demand is calculated once in the first phrase (on_demand) and kept in the draft with the outcome of the last
+-- action; the answers of the robber are chosen by the conditions r_* over the draft. Every ending phrase has a fallback
+-- (r_unknown_*): without a phrase the engine fails with "No available phrase to say". The draft lives for the talk only,
+-- it is not saved.
+
+local draft = nil -- {npc_id, demand, haggled, haggle = "ok"|"fail", result = "paid"|"empty", money, items}
+
+local function npc_of(a, b)
+  return dialogs.who_is_npc(a, b)
+end
+
+local function mine(a, b)
+  local npc = npc_of(a, b)
+  if not (draft and npc and draft.npc_id == npc:id()) then
+    return nil
+  end
+  return npc
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Conditions of the dialogs
+----------------------------------------------------------------------------------------------------------------------
+function can_start(a, b)
+  if not gwd_mugging_rules.enabled() then
+    return false
+  end
+  return gwd_mugging_main.is_talk_target(npc_of(a, b))
+end
+
+-- The same condition for the topic of the player
+function can_reopen(a, b)
+  return can_start(a, b)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- First phrase: the demand
+----------------------------------------------------------------------------------------------------------------------
+function on_demand(a, b)
+  local npc = npc_of(a, b)
+  draft = {npc_id = npc:id(), demand = gwd_mugging_rules.calc_demand(), haggled = false}
+  gwd_mugging_main.notify_demand(draft.demand)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Give
+----------------------------------------------------------------------------------------------------------------------
+function do_give(a, b)
+  local npc = npc_of(a, b)
+  if not mine(a, b) then
+    -- the draft is lost (a topic opened from a broken talk): the demand is calculated now
+    draft = {npc_id = npc:id(), demand = gwd_mugging_rules.calc_demand(), haggled = false}
+  end
+  if gwd_mugging_rules.demand_is_empty(draft.demand) then
+    draft.result = "empty"
+    return
+  end
+  local money, items = gwd_mugging_rules.take_demand(draft.demand, npc)
+  draft.money, draft.items = money, items
+  draft.result = (money > 0 or items > 0) and "paid" or "empty"
+end
+
+function r_paid(a, b)
+  return mine(a, b) ~= nil and draft.result == "paid"
+end
+
+function r_empty(a, b)
+  return mine(a, b) ~= nil and draft.result == "empty"
+end
+
+-- Fallback of the reply to "give": the action did not run
+function r_unknown_give(a, b)
+  return mine(a, b) == nil or draft.result == nil
+end
+
+function finish_paid(a, b)
+  local npc = npc_of(a, b)
+  local money, items = 0, 0
+  if draft then
+    money, items = draft.money or 0, draft.items or 0
+  end
+  draft = nil
+  gwd_mugging_main.outcome_paid(npc, money, items)
+end
+
+function finish_empty(a, b)
+  local npc = npc_of(a, b)
+  draft = nil
+  gwd_mugging_main.outcome_empty(npc)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Refuse and fight
+----------------------------------------------------------------------------------------------------------------------
+function finish_fight(a, b)
+  local npc = npc_of(a, b)
+  draft = nil
+  gwd_mugging_main.outcome_fight(npc)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Haggle
+----------------------------------------------------------------------------------------------------------------------
+-- The phrase of the haggle is shown once: after it the robber either lowers the demand or the fight starts
+function r_can_haggle(a, b)
+  local npc = npc_of(a, b)
+  return not (draft and draft.npc_id == npc:id() and draft.haggled)
+end
+
+function do_haggle(a, b)
+  local npc = npc_of(a, b)
+  if not mine(a, b) then
+    draft = {npc_id = npc:id(), demand = gwd_mugging_rules.calc_demand(), haggled = false}
+  end
+  draft.haggled = true
+  local chance = gwd_mugging_rules.haggle_chance(npc)
+  local roll = math.random()
+  utils.debug("[addon:gwd_mugging] haggle: chance %.2f, roll %.2f", chance, roll)
+  if roll < chance then
+    draft.haggle = "ok"
+    gwd_mugging_rules.discount_demand(draft.demand)
+    gwd_mugging_main.notify_demand(draft.demand)
+  else
+    draft.haggle = "fail"
+  end
+end
+
+function r_haggle_ok(a, b)
+  return mine(a, b) ~= nil and draft.haggle == "ok"
+end
+
+-- Everything but a success is a failure (including a lost draft): a fight
+function r_haggle_fail(a, b)
+  return not r_haggle_ok(a, b)
+end
+
+function on_unload()
+  draft = nil
+end

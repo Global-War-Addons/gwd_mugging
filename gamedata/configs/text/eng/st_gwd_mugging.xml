@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Strings of the addon gwd_mugging (English). The engine reads all text\<language>\*.xml of all layers itself - no file list is needed.
+  The same ids must be in text\rus\: there is no fallback to another language, without a string the game shows its id.
+-->
+<string_table>
+    <!-- Options tab and options: the label is ui_mm_<id>, the hint is ui_mm_<id>_hint -->
+    <string id="ui_mm_gwd_mugging">
+        <text>Mugging</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_enabled">
+        <text>Robbers on the roads</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_enabled_hint">
+        <text>Squads of robbers (bandits and renegades) walk up and demand money and things. Off: no robbers, a running mugging is stopped.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_chance">
+        <text>Mugging chance (percent)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_chance_hint">
+        <text>The chance at every check when the conditions fit. 0 - no robbers at all.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_period">
+        <text>Check every (game minutes)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_period_hint">
+        <text>How often the game rolls the chance of a mugging.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_cooldown">
+        <text>Pause after a mugging (game hours)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_cooldown_hint">
+        <text>How many game hours nobody robs you after a meeting with robbers, however it ended.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_min_money">
+        <text>Minimum money to be robbed</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_min_money_hint">
+        <text>You are robbed only if you carry at least this much (or valuable things, when things are taken).</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_demand_pct">
+        <text>Share of money in the demand (percent)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_demand_pct_hint">
+        <text>Which part of your money the robbers demand. Not less than the minimum of the addon config and never more than you have.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_take_items">
+        <text>Take things too</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_take_items_hint">
+        <text>Besides money the robbers demand a few of your dearest things. Quest items are never taken.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_take_equipped">
+        <text>Take worn and belt items</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_take_equipped_hint">
+        <text>Off: weapons in slots, armor, helmet, detector and artifacts on the belt are left alone.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_safe_radius">
+        <text>Safe zone at bases and traders (m)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_safe_radius_hint">
+        <text>Closer than this to a base or a trader no mugging starts. 0 - no protection.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_max_companions">
+        <text>No mugging if companions are more than</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_max_companions_hint">
+        <text>Robbers do not walk up to a big squad of companions.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_spawn_new">
+        <text>Create new squads</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_spawn_new_hint">
+        <text>If there is no fitting squad of robbers nearby, the game creates a new one far from you.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_night_only">
+        <text>At night only</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_night_only_hint">
+        <text>Robbers take the road only from 21:00 to 6:00.</text>
+    </string>
+
+    <!-- Dialog: the words of the robber first, then the choice of the player -->
+    <string id="st_gwd_mug_npc_demand">
+        <text>Hold it. You are not going anywhere until you pay. Hand over the money and the good gear and we part like friends.</text>
+    </string>
+    <string id="st_gwd_mug_actor_give">
+        <text>Fine, take it.</text>
+    </string>
+    <string id="st_gwd_mug_actor_refuse">
+        <text>You will get nothing.</text>
+    </string>
+    <string id="st_gwd_mug_actor_haggle">
+        <text>Maybe we can agree? That is too much.</text>
+    </string>
+    <string id="st_gwd_mug_actor_reask">
+        <text>So what do you want from me?</text>
+    </string>
+    <string id="st_gwd_mug_npc_ok">
+        <text>Now that is decent. Be seeing you, and keep out of our way.</text>
+    </string>
+    <string id="st_gwd_mug_npc_no_money">
+        <text>You have nothing worth taking. Get lost.</text>
+    </string>
+    <string id="st_gwd_mug_npc_fight">
+        <text>You asked for it. Get him!</text>
+    </string>
+    <string id="st_gwd_mug_npc_haggle_ok">
+        <text>All right, do not be so stingy. We will take a bit less, but you pay now.</text>
+    </string>
+    <string id="st_gwd_mug_npc_haggle_fail">
+        <text>Haggling, are you? Enough talk!</text>
+    </string>
+
+    <!-- Messages: %s - the demand (money and things) -->
+    <string id="st_gwd_mug_news_title">
+        <text>Mugging</text>
+    </string>
+    <string id="st_gwd_mug_hud_warning">
+        <text>An armed group is heading for you. Better be ready.</text>
+    </string>
+    <string id="st_gwd_mug_hud_demand">
+        <text>The robbers demand: %s.</text>
+    </string>
+    <string id="st_gwd_mug_hud_robbed">
+        <text>You were robbed. The robbers leave.</text>
+    </string>
+    <string id="st_gwd_mug_hud_empty">
+        <text>You had nothing to take. The robbers leave.</text>
+    </string>
+    <string id="st_gwd_mug_hud_fight">
+        <text>You refused. The robbers open fire!</text>
+    </string>
+    <string id="st_gwd_mug_money">
+        <text>%s RU</text>
+    </string>
+    <string id="st_gwd_mug_nothing">
+        <text>nothing</text>
+    </string>
+
+    <!-- Console commands (debug) -->
+    <string id="st_gwd_mug_cmd_start_help">
+        <text>Start a mugging now (the chance and the pause are ignored)</text>
+    </string>
+    <string id="st_gwd_mug_cmd_reset_help">
+        <text>Stop a running mugging and give the relations back</text>
+    </string>
+    <string id="st_gwd_mug_cmd_refused">
+        <text>No mugging: %s</text>
+    </string>
+</string_table>

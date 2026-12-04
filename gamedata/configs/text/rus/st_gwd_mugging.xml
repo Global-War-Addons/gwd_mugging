@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Строки аддона gwd_mugging (русский). Движок читает все text\<язык>\*.xml всех слоёв сам - список файлов не нужен.
+  Те же id должны быть в text\eng\: отката на другой язык нет, без строки игра покажет её id.
+-->
+<string_table>
+    <!-- Вкладка настроек и опции: подпись ui_mm_<id>, подсказка ui_mm_<id>_hint -->
+    <string id="ui_mm_gwd_mugging">
+        <text>Грабёж</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_enabled">
+        <text>Грабёж на дорогах</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_enabled_hint">
+        <text>Отряды грабителей (бандиты и ренегаты) подходят и требуют деньги и вещи. Выключено: грабителей нет, идущий грабёж прекращается.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_chance">
+        <text>Шанс грабежа (в процентах)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_chance_hint">
+        <text>Шанс на каждую проверку, если условия подходят. 0 - грабителей не бывает.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_period">
+        <text>Проверка раз в (игровых минут)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_period_hint">
+        <text>Как часто игра бросает шанс на грабёж.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_cooldown">
+        <text>Пауза после грабежа (игровых часов)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_cooldown_hint">
+        <text>Сколько игровых часов никто не грабит вас после встречи с грабителями, чем бы она ни кончилась.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_min_money">
+        <text>Минимум денег для грабежа</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_min_money_hint">
+        <text>Грабить вас начнут, только если у вас не меньше этой суммы (или есть ценные вещи, когда они забираются).</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_demand_pct">
+        <text>Доля денег в требовании (в процентах)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_demand_pct_hint">
+        <text>Какую часть ваших денег требуют грабители. Не меньше минимума из настроек аддона и не больше, чем у вас есть.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_take_items">
+        <text>Забирать и вещи</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_take_items_hint">
+        <text>Кроме денег грабители требуют несколько самых дорогих вещей. Квестовые вещи не забирают никогда.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_take_equipped">
+        <text>Забирать надетое и с пояса</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_take_equipped_hint">
+        <text>Выключено: оружие в слотах, броня, шлем, детектор и артефакты на поясе не трогают.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_safe_radius">
+        <text>Безопасная зона у баз и торговцев (м)</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_safe_radius_hint">
+        <text>Ближе этого расстояния до базы или торговца грабёж не начинается. 0 - без защиты.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_max_companions">
+        <text>Не грабить, если напарников больше</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_max_companions_hint">
+        <text>С большим отрядом напарников грабители не подходят.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_spawn_new">
+        <text>Создавать новые отряды</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_spawn_new_hint">
+        <text>Если рядом нет подходящего отряда грабителей, игра создаёт новый на удалении от вас.</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_night_only">
+        <text>Только ночью</text>
+    </string>
+    <string id="ui_mm_gwd_mugging_night_only_hint">
+        <text>Грабители выходят на дорогу только с 21:00 до 6:00.</text>
+    </string>
+
+    <!-- Диалог: сначала слова грабителя, потом выбор игрока -->
+    <string id="st_gwd_mug_npc_demand">
+        <text>Стоять. Дальше не пойдёшь, пока не заплатишь. Гони деньги и шмотки получше — и разойдёмся по-хорошему.</text>
+    </string>
+    <string id="st_gwd_mug_actor_give">
+        <text>Ладно, забирайте.</text>
+    </string>
+    <string id="st_gwd_mug_actor_refuse">
+        <text>Ничего вы не получите.</text>
+    </string>
+    <string id="st_gwd_mug_actor_haggle">
+        <text>Может, договоримся? Это слишком много.</text>
+    </string>
+    <string id="st_gwd_mug_actor_reask">
+        <text>Так что вам от меня нужно?</text>
+    </string>
+    <string id="st_gwd_mug_npc_ok">
+        <text>Вот это по-людски. Бывай, и не попадайся больше.</text>
+    </string>
+    <string id="st_gwd_mug_npc_no_money">
+        <text>Да у тебя и брать нечего. Проваливай.</text>
+    </string>
+    <string id="st_gwd_mug_npc_fight">
+        <text>Сам напросился. Валим его!</text>
+    </string>
+    <string id="st_gwd_mug_npc_haggle_ok">
+        <text>Ладно, не жмись. Скинем немного — но платишь сейчас.</text>
+    </string>
+    <string id="st_gwd_mug_npc_haggle_fail">
+        <text>Торговаться вздумал? Хватит болтать!</text>
+    </string>
+
+    <!-- Сообщения: %s - требование (сумма и вещи) -->
+    <string id="st_gwd_mug_news_title">
+        <text>Грабёж</text>
+    </string>
+    <string id="st_gwd_mug_hud_warning">
+        <text>К вам направляется вооружённая группа. Лучше быть готовым.</text>
+    </string>
+    <string id="st_gwd_mug_hud_demand">
+        <text>Грабители требуют: %s.</text>
+    </string>
+    <string id="st_gwd_mug_hud_robbed">
+        <text>Вас ограбили. Грабители уходят.</text>
+    </string>
+    <string id="st_gwd_mug_hud_empty">
+        <text>Брать у вас было нечего. Грабители уходят.</text>
+    </string>
+    <string id="st_gwd_mug_hud_fight">
+        <text>Вы отказались. Грабители открывают огонь!</text>
+    </string>
+    <string id="st_gwd_mug_money">
+        <text>%s руб.</text>
+    </string>
+    <string id="st_gwd_mug_nothing">
+        <text>ничего</text>
+    </string>
+
+    <!-- Консольные команды (отладка) -->
+    <string id="st_gwd_mug_cmd_start_help">
+        <text>Запустить грабёж сейчас (шанс и пауза не учитываются)</text>
+    </string>
+    <string id="st_gwd_mug_cmd_reset_help">
+        <text>Прервать идущий грабёж и вернуть отношения</text>
+    </string>
+    <string id="st_gwd_mug_cmd_refused">
+        <text>Грабёж не запущен: %s</text>
+    </string>
+</string_table>

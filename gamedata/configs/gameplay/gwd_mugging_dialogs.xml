@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dialogs of the addon gwd_mugging: a robbery. Connected in [dialogs] (configs\mod_system_gwd_mugging.ltx).
+     gwd_mugging_demand is the START dialog of the robber commander: gwd_mugging_main sets it with set_start_dialog right
+     before db.actor:run_talk_dialog, so phrase 0 is said by the robber (his demand); the amounts are shown in the news.
+     gwd_mugging_reopen is a topic of the player (global_dialogs, mod_info_portions_gwd_mugging.xml): when the talk was
+     closed before the end, the player can ask the robber again. Both are visible only for the robber of the running
+     mugging (gwd_mugging_dialog.can_start / can_reopen).
+     Every ending phrase breaks the talk (dialogs.break_dialog): the talk is opened with disable_break, the player
+     has no other way out. Replies of the robber are chosen by the first condition that is true; each group has a
+     fallback, otherwise the engine fails with "No available phrase to say". Text - only string ids. -->
+<game_dialogs>
+  <dialog id="gwd_mugging_demand">
+    <precondition>gwd_mugging_dialog.can_start</precondition>
+    <phrase_list>
+      <!-- the demand of the robber (the player listens) -->
+      <phrase id="0">
+        <text>st_gwd_mug_npc_demand</text>
+        <action>gwd_mugging_dialog.on_demand</action>
+        <next>1</next>
+        <next>2</next>
+        <next>3</next>
+      </phrase>
+      <!-- give -->
+      <phrase id="1">
+        <text>st_gwd_mug_actor_give</text>
+        <action>gwd_mugging_dialog.do_give</action>
+        <next>10</next>
+        <next>11</next>
+        <next>12</next>
+      </phrase>
+      <!-- refuse -->
+      <phrase id="2">
+        <text>st_gwd_mug_actor_refuse</text>
+        <next>20</next>
+      </phrase>
+      <!-- haggle: once -->
+      <phrase id="3">
+        <precondition>gwd_mugging_dialog.r_can_haggle</precondition>
+        <text>st_gwd_mug_actor_haggle</text>
+        <action>gwd_mugging_dialog.do_haggle</action>
+        <next>30</next>
+        <next>31</next>
+      </phrase>
+      <!-- paid -->
+      <phrase id="10">
+        <precondition>gwd_mugging_dialog.r_paid</precondition>
+        <text>st_gwd_mug_npc_ok</text>
+        <action>gwd_mugging_dialog.finish_paid</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+      <!-- nothing to take -->
+      <phrase id="11">
+        <precondition>gwd_mugging_dialog.r_empty</precondition>
+        <text>st_gwd_mug_npc_no_money</text>
+        <action>gwd_mugging_dialog.finish_empty</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+      <!-- fallback: the action of "give" did not run -->
+      <phrase id="12">
+        <precondition>gwd_mugging_dialog.r_unknown_give</precondition>
+        <text>st_gwd_mug_npc_no_money</text>
+        <action>gwd_mugging_dialog.finish_empty</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+      <!-- refusal: a fight -->
+      <phrase id="20">
+        <text>st_gwd_mug_npc_fight</text>
+        <action>gwd_mugging_dialog.finish_fight</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+      <!-- haggle succeeded: a smaller demand, the player gives or refuses -->
+      <phrase id="30">
+        <precondition>gwd_mugging_dialog.r_haggle_ok</precondition>
+        <text>st_gwd_mug_npc_haggle_ok</text>
+        <next>1</next>
+        <next>2</next>
+      </phrase>
+      <!-- haggle failed: a fight -->
+      <phrase id="31">
+        <precondition>gwd_mugging_dialog.r_haggle_fail</precondition>
+        <text>st_gwd_mug_npc_haggle_fail</text>
+        <action>gwd_mugging_dialog.finish_fight</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+    </phrase_list>
+  </dialog>
+
+  <dialog id="gwd_mugging_reopen">
+    <precondition>gwd_mugging_dialog.can_reopen</precondition>
+    <phrase_list>
+      <!-- the player asks again what the robbers want -->
+      <phrase id="0">
+        <text>st_gwd_mug_actor_reask</text>
+        <action>gwd_mugging_dialog.on_demand</action>
+        <next>1</next>
+      </phrase>
+      <phrase id="1">
+        <text>st_gwd_mug_npc_demand</text>
+        <next>2</next>
+        <next>3</next>
+        <next>4</next>
+      </phrase>
+      <phrase id="2">
+        <text>st_gwd_mug_actor_give</text>
+        <action>gwd_mugging_dialog.do_give</action>
+        <next>10</next>
+        <next>11</next>
+        <next>12</next>
+      </phrase>
+      <phrase id="3">
+        <text>st_gwd_mug_actor_refuse</text>
+        <next>20</next>
+      </phrase>
+      <phrase id="4">
+        <precondition>gwd_mugging_dialog.r_can_haggle</precondition>
+        <text>st_gwd_mug_actor_haggle</text>
+        <action>gwd_mugging_dialog.do_haggle</action>
+        <next>30</next>
+        <next>31</next>
+      </phrase>
+      <phrase id="10">
+        <precondition>gwd_mugging_dialog.r_paid</precondition>
+        <text>st_gwd_mug_npc_ok</text>
+        <action>gwd_mugging_dialog.finish_paid</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+      <phrase id="11">
+        <precondition>gwd_mugging_dialog.r_empty</precondition>
+        <text>st_gwd_mug_npc_no_money</text>
+        <action>gwd_mugging_dialog.finish_empty</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+      <phrase id="12">
+        <precondition>gwd_mugging_dialog.r_unknown_give</precondition>
+        <text>st_gwd_mug_npc_no_money</text>
+        <action>gwd_mugging_dialog.finish_empty</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+      <phrase id="20">
+        <text>st_gwd_mug_npc_fight</text>
+        <action>gwd_mugging_dialog.finish_fight</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+      <phrase id="30">
+        <precondition>gwd_mugging_dialog.r_haggle_ok</precondition>
+        <text>st_gwd_mug_npc_haggle_ok</text>
+        <next>2</next>
+        <next>3</next>
+      </phrase>
+      <phrase id="31">
+        <precondition>gwd_mugging_dialog.r_haggle_fail</precondition>
+        <text>st_gwd_mug_npc_haggle_fail</text>
+        <action>gwd_mugging_dialog.finish_fight</action>
+        <action>dialogs.break_dialog</action>
+      </phrase>
+    </phrase_list>
+  </dialog>
+</game_dialogs>

@@ -1,0 +1,25 @@
+; Addon manifest. The same file goes to the root of the package (zip) of every version.
+; Format and fields: wiki/doc/plugins/manifest.md. A comment is from ";" or "//" to the end of the line
+; (the engine cuts "//" everywhere, so there are no https:// links in this file - they are in catalog/catalog.ltx).
+;
+; gwd_mugging - a squad of robbers (bandits, renegades; a list in the config) walks up to the player and demands money
+; and things: give, refuse (a fight) or haggle. Not on bases and near traders, not with a big squad of companions,
+; with a cooldown and a chance; a quest item is never taken.
+
+[addon]
+id       = gwd_mugging  ; = the name of the repo: a-z 0-9 _, up to 64 characters; the prefix gwd_ - the addons of the team.
+                        ; In the log - [addon:gwd_mugging]. The names of scripts, strings, options of the addon start with it
+version  = 0.1.0        ; MAJOR.MINOR.PATCH; the release of this version - the tag v0.1.0
+type     = script       ; content | graphics | audio | script | ui | localization | library | location
+api_min  = 0.1.0        ; the version of the addons API the CODE of the addon is written for
+game     = Global-War-Dev ; the game releases the addon is made for: the launcher installs it only there
+; depends      =
+; load_after   =
+
+[capabilities]
+; fs_write   ; io.open for writing, os.remove/rename, lfs.mkdir ...
+; ffi        ; ffi.*, package.loadlib
+; os_exec    ; os.execute, io.popen
+
+[lua]                   ; the Lua part the engine starts itself
+entry = gwd_mugging_main ; gamedata\scripts\gwd_mugging_main.script with the function on_load(ctx)

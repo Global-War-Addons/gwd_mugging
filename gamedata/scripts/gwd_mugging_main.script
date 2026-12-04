@@ -1,0 +1,690 @@
+-- gwd_mugging_main - entry point of the addon gwd_mugging: a squad of robbers walks up to the player and demands money
+-- and things.
+--
+-- What the addon does:
+--   - a planner (addons.timer, every period_min game minutes) rolls the chance and, if gwd_mugging_rules.can_mug allows,
+--     takes a squad of the robber factions (configs\gwd_mugging\gwd_mugging.ltx, bandit + renegade by default) or
+--     spawns a new one at a smart 80+ m away, and sends it to the player (addons.squads.send_to_actor);
+--   - a controller tick (1 s of real time) keeps the robbers peaceful on the way (a temporary personal goodwill with a
+--     backup in the save), starts the dialog when the commander is closer than talk_dist and watches for breakage:
+--     a timeout, the squad dead or lost, the player left the level, the dialog closed without an outcome;
+--   - the dialog (gwd_mugging_dialog + configs\gameplay\gwd_mugging_dialogs.xml): give / refuse (a fight) / haggle (the
+--     demand shrinks or a fight). After a robbery the squad is released to the simulation and walks away, the truce
+--     lasts until it is far enough (state "leaving"), then the old relations come back.
+-- States (addons.state, see gwd_mugging_rules): idle -> approach -> dialog -> leaving -> idle.
+-- Console: gwd_mugging_start (a mugging now, the dice and the cooldown are skipped), gwd_mugging_reset.
+-- Subscriptions (RegisterScriptCallback) are removed by addon_reload itself; on_unload stops timers and releases the squad.
+-- Logs - utils.debug, lines start with [addon:gwd_mugging]. All player text - string ids of st_gwd_mugging.xml.
+
+local ADDON_ID = "gwd_mugging"
+
+-- Options tab: the label of the button - ui_mm_<tab id>
+local OPT_TAB_ORDER = 979
+
+-- Start dialog of the robber commander (configs\gameplay\gwd_mugging_dialogs.xml)
+DIALOG_START = "gwd_mugging_demand"
+
+local TIMER_PLAN = "plan"
+local TIMER_TICK = "tick"
+
+-- Probe of the personal goodwill that makes a hostile faction neutral: the attitude is the sum of the personal goodwill
+-- and the faction relations, so a hostile faction needs more than 0 (game_relations.ltx, enemy below -1000)
+local NEUTRAL_PROBE = {0, 500, 1000, 2000, 3000, 4500, 6500, 9000, 13000, 20000}
+
+-- Ticks without a talk window after run_talk_dialog before the dialog counts as broken
+local DIALOG_GRACE_TICKS = 3
+
+-- Memory of the running mugging (not saved: after a load the state is reset): ticks, tries to start the dialog, the
+-- commander in the dialog
+local run = {ticks = 0, tries = 0, idle = 0, leave = 0, npc_id = nil}
+
+local function log(fmt, ...)
+  utils.debug("[addon:" .. ADDON_ID .. "] " .. fmt, ...)
+end
+
+local function data()
+  return gwd_mugging_rules.data()
+end
+
+local function news(text)
+  addons.tasks.news(game.translate_string("st_gwd_mug_news_title"), text, "ui_inGame2_Sdelka")
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Squad and robbers
+----------------------------------------------------------------------------------------------------------------------
+local function get_squad()
+  local d = data()
+  local squad = d and d.squad_id and addons.squads.get(d.squad_id)
+  if squad and squad:npc_count() > 0 then
+    return squad
+  end
+  return nil
+end
+
+-- Online robbers of the squad (game objects)
+local function online_members(squad)
+  local out = {}
+  for k in squad:squad_members() do
+    local s = db.storage[k.id]
+    local npc = s and s.object
+    if npc and npc:alive() then
+      out[#out + 1] = npc
+    end
+  end
+  return out
+end
+
+-- Records older than this are dropped (the robber is gone or the id is reused); a record of a refusal is given back
+-- after the rest time
+local MAX_BACKUP_DAYS = 3
+local FIGHT_REST_HOURS = 3
+
+-- Give back the personal goodwill the robber had before the truce. The record is checked against the section and the
+-- name: an id may be reused by another npc. force = also the record of a refusal (before its rest time is over)
+local function restore_npc(npc, force)
+  local d = data()
+  local key = tostring(npc:id())
+  local rec = d and d.rel_backup[key]
+  if rec == nil or not db.actor then
+    return
+  end
+  if type(rec) ~= "table" or rec.section ~= npc:section() or rec.name ~= npc:name() then
+    d.rel_backup[key] = nil
+    return
+  end
+  if rec.fight and not force then
+    local age = gwd_mugging_rules.age_sec(rec.t)
+    if not age or age < FIGHT_REST_HOURS * 3600 then
+      return
+    end
+  end
+  -- rec.g is the raw personal goodwill: it is written back raw
+  npc:set_goodwill(rec.g, db.actor)
+  d.rel_backup[key] = nil
+end
+
+-- The truce: the robber is not an enemy of the player while the mugging runs. The goodwill he had is saved first (it is
+-- given back by restore_npc, also later when he goes online again)
+local function make_peaceful(npc)
+  local actor = db.actor
+  if not actor or npc:relation(actor) ~= game_object.enemy then
+    return
+  end
+  local d = data()
+  local key = tostring(npc:id())
+  local rec = d and d.rel_backup[key]
+  if rec and rec.fight then
+    -- an old enmity of a refusal: its value is the one to come back to
+    restore_npc(npc, true)
+    rec = nil
+  end
+  if d and rec == nil then
+    d.rel_backup[key] = {g = npc:goodwill(actor), section = npc:section(), name = npc:name(),
+      t = gwd_mugging_rules.now_table()}
+  end
+  for _, g in ipairs(NEUTRAL_PROBE) do
+    npc:force_set_goodwill(g, actor)
+    if npc:relation(actor) ~= game_object.enemy then
+      return
+    end
+  end
+  log("the robber %s stays hostile after the whole probe", tostring(npc:id()))
+end
+
+-- Back to the old relations: the robbers that are online now, the others - when they go online (npc_on_net_spawn)
+local function restore_all()
+  local d = data()
+  if not d then
+    return
+  end
+  for key in pairs(d.rel_backup) do
+    local s = db.storage[tonumber(key)]
+    local npc = s and s.object
+    if npc then
+      restore_npc(npc)
+    end
+  end
+end
+
+-- Old records go away (the robber is dead offline or deleted); the enmity of a refusal comes back after its rest time
+local function sweep_backup()
+  local d = data()
+  if not d then
+    return
+  end
+  for key, rec in pairs(d.rel_backup) do
+    local age = type(rec) == "table" and gwd_mugging_rules.age_sec(rec.t) or nil
+    if age == nil or age > MAX_BACKUP_DAYS * 86400 then
+      d.rel_backup[key] = nil
+    elseif rec.fight and d.state == "idle" then
+      local s = db.storage[tonumber(key)]
+      if s and s.object then
+        restore_npc(s.object)
+      end
+    end
+  end
+end
+
+-- The squad goes back to the simulation (scripted_target and the hold are removed by utils.send_squad_to_smart)
+local function release_squad()
+  local d = data()
+  local squad = d and d.squad_id and addons.squads.get(d.squad_id)
+  if squad then
+    addons.squads.send_to_smart(squad, nil)
+  end
+end
+
+local function stop_tick()
+  addons.timer.stop(TIMER_TICK, {owner = ADDON_ID})
+end
+
+-- The mugging is over: the state is idle, the controller stops
+local function finish_state()
+  local d = data()
+  stop_tick()
+  if d then
+    d.state = "idle"
+    d.squad_id = nil
+  end
+  run = {ticks = 0, tries = 0, idle = 0, leave = 0, npc_id = nil}
+end
+
+-- The commander gets his own start dialog and the talk state back (what it was before begin_dialog)
+local function end_talk(npc)
+  if npc then
+    npc:restore_default_start_dialog()
+    if run.talk_was == false then
+      npc:disable_talk()
+    end
+  end
+  run.talk_was = nil
+end
+
+-- Any break of the mugging: relations back, squad released, the squad gets its cooldown. done = true - the global
+-- cooldown starts too (a real outcome); the unload does not start any
+local function reset(reason, done)
+  local d = data()
+  log("reset: %s", tostring(reason))
+  if d and d.state ~= "idle" then
+    local cmd = run.npc_id and db.storage[run.npc_id]
+    end_talk(cmd and cmd.object)
+    restore_all()
+    release_squad()
+    if d.squad_id then
+      gwd_mugging_rules.mark_squad_done(d.squad_id)
+    end
+    if done then
+      d.last_done = gwd_mugging_rules.now_table()
+    end
+  end
+  finish_state()
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Choosing a squad
+----------------------------------------------------------------------------------------------------------------------
+-- The faction is not a friend of the player's faction (friends do not rob)
+local function faction_allowed(faction)
+  local mine = utils.actor_base_faction()
+  if faction == mine then
+    return false
+  end
+  local rel = mine and game_relations.get_factions_community(faction, mine)
+  return not (rel and rel >= 1000)
+end
+
+-- The nearest free squad of the robber factions at search_min .. search_max meters on the level of the player; nil if
+-- there is none. Not taken: held or scripted squads (tasks, hunters), companions, service squads, squads on a cooldown
+local function pick_existing_squad()
+  local level_id = gwd_mugging_rules.actor_level_id()
+  if not level_id then
+    return nil
+  end
+  local pos = db.actor:position()
+  local near = gwd_mugging_rules.cnum("settings", "search_min", 60)
+  local far = gwd_mugging_rules.cnum("settings", "search_max", 300)
+  local companions = {}
+  for _, id in ipairs(addons.companions.squads()) do
+    companions[id] = true
+  end
+  local best, best_d
+  for _, faction in ipairs(gwd_mugging_rules.robber_factions()) do
+    if faction_allowed(faction) then
+      for _, id in ipairs(addons.squads.list(faction, nil, level_id)) do
+        local squad = addons.squads.get(id)
+        if squad and not squad.__gw_keep_target and squad.scripted_target == nil and not companions[id] and
+          addons.squads.role(id) == nil and gwd_mugging_rules.squad_ready(id) then
+          local dist = squad.position:distance_to(pos)
+          if dist >= near and dist <= far and (not best_d or dist < best_d) then
+            best, best_d = id, dist
+          end
+        end
+      end
+    end
+  end
+  return best
+end
+
+-- A new squad of a random robber faction from a smart spawn_min .. spawn_max meters away (as an attack squad of the
+-- game: sim_squad.create_squad); nil if there is no place or no section
+local function spawn_robbers()
+  local level_id = gwd_mugging_rules.actor_level_id()
+  if not level_id then
+    return nil
+  end
+  local pos = db.actor:position()
+  local near = gwd_mugging_rules.cnum("settings", "spawn_min", 80)
+  local far = gwd_mugging_rules.cnum("settings", "spawn_max", 300)
+  local factions = {}
+  for _, faction in ipairs(gwd_mugging_rules.robber_factions()) do
+    if faction_allowed(faction) then
+      factions[#factions + 1] = faction
+    end
+  end
+  if #factions == 0 then
+    return nil
+  end
+  local places = {}
+  for _, id in ipairs(utils.level_smarts(level_id)) do
+    local smart = alife_object(id)
+    if smart then
+      local dist = smart.position:distance_to(pos)
+      if dist >= near and dist <= far then
+        places[#places + 1] = id
+      end
+    end
+  end
+  if #places == 0 then
+    return nil
+  end
+  local faction = factions[math.random(#factions)]
+  local from = places[math.random(#places)]
+  -- the target is the same smart: the squad stands there until send_to_actor takes it
+  local id, why = addons.squads.spawn_attack(from, faction, from)
+  if not id then
+    log("spawn of a %s squad failed: %s", faction, tostring(why))
+  end
+  return id
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Start
+----------------------------------------------------------------------------------------------------------------------
+local function begin(squad_id)
+  local squad = addons.squads.get(squad_id)
+  if not squad then
+    return false
+  end
+  local d = data()
+  d.state = "approach"
+  d.squad_id = squad_id
+  run = {ticks = 0, tries = 0, idle = 0, leave = 0, npc_id = nil}
+  addons.squads.send_to_actor(squad)
+  addons.timer.start(TIMER_TICK, 1, {period = 1, real_time = true, owner = ADDON_ID})
+  log("approach: squad %s (%s)", tostring(squad_id), tostring(squad.player_id))
+  news(game.translate_string("st_gwd_mug_hud_warning"))
+  return true
+end
+
+-- Take a squad (an existing one first) and start. spawn - a new squad may be created
+local function start(spawn)
+  local id = pick_existing_squad()
+  local spawned = false
+  if not id and spawn then
+    id = spawn_robbers()
+    spawned = id ~= nil
+  end
+  if not id then
+    return false, "no squad"
+  end
+  if not begin(id) then
+    return false, "squad is gone"
+  end
+  run.spawned = spawned
+  return true
+end
+
+-- Planner tick: re-arms itself with the current period (the option may change), then tries to start
+local function on_plan(name)
+  addons.timer.start(TIMER_PLAN, gwd_mugging_rules.opt_period_sec(), {persistent = true, owner = ADDON_ID})
+  sweep_backup()
+  local ok, why = gwd_mugging_rules.can_mug(false)
+  if not ok then
+    log("plan: no mugging (%s)", tostring(why))
+    return
+  end
+  if math.random(100) > gwd_mugging_rules.opt_chance() then
+    return
+  end
+  local started, reason = start(gwd_mugging_rules.opt(gwd_mugging_rules.OPT_SPAWN_NEW) ~= false)
+  if not started then
+    log("plan: not started (%s)", tostring(reason))
+  end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Dialog glue (called by gwd_mugging_dialog)
+----------------------------------------------------------------------------------------------------------------------
+-- npc is the robber that talks to the player now
+function is_talk_target(npc)
+  local d = data()
+  return d ~= nil and d.state == "dialog" and npc ~= nil and run.npc_id == npc:id()
+end
+
+local function show_demand(demand)
+  news(string.format(game.translate_string("st_gwd_mug_hud_demand"), gwd_mugging_rules.demand_text(demand)))
+end
+
+function notify_demand(demand)
+  show_demand(demand)
+end
+
+
+-- The player paid (money, things): the squad leaves, the truce goes on until it is far
+local function after_payment(npc)
+  local d = data()
+  if not d then
+    return
+  end
+  d.last_done = gwd_mugging_rules.now_table()
+  if d.squad_id then
+    gwd_mugging_rules.mark_squad_done(d.squad_id)
+  end
+  release_squad()
+  d.state = "leaving"
+  run.leave = 0
+  end_talk(npc)
+end
+
+function outcome_paid(npc, money, items)
+  log("robbed: money %s, items %s", tostring(money), tostring(items))
+  news(game.translate_string("st_gwd_mug_hud_robbed"))
+  after_payment(npc)
+end
+
+-- The player had nothing left to give (the inventory changed during the talk): the robbers go away empty-handed
+function outcome_empty(npc)
+  log("robbed: nothing to take")
+  news(game.translate_string("st_gwd_mug_hud_empty"))
+  after_payment(npc)
+end
+
+-- Refusal or a failed haggle: the whole squad is an enemy now (what is online; the others got their goodwill back and
+-- are enemies by the faction relations as before), the squad is released to the simulation
+function outcome_fight(npc)
+  log("fight")
+  local squad = get_squad()
+  -- the truce is gone: the old goodwill comes back first, then the enmity is set as a record that is given back later
+  restore_all()
+  local d = data()
+  if squad and d and db.actor then
+    for _, member in ipairs(online_members(squad)) do
+      -- rec.g is the RAW personal goodwill before the fight (given back by set_goodwill)
+      d.rel_backup[tostring(member:id())] = {g = member:goodwill(db.actor), section = member:section(),
+        name = member:name(), t = gwd_mugging_rules.now_table(), fight = true}
+      -- force_set_goodwill sets the TOTAL attitude: -3000 is an enemy whatever the faction relations are
+      member:force_set_goodwill(-3000, db.actor)
+    end
+  end
+  news(game.translate_string("st_gwd_mug_hud_fight"))
+  local cmd = run.npc_id and db.storage[run.npc_id]
+  end_talk((cmd and cmd.object) or npc)
+  reset("fight", true)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Controller (1 s of real time while a mugging runs)
+----------------------------------------------------------------------------------------------------------------------
+local function commander_of(squad)
+  local cid = squad:commander_id()
+  local s = cid and db.storage[cid]
+  local npc = s and s.object
+  if npc and npc:alive() then
+    return npc
+  end
+  return nil
+end
+
+local function ready_for_talk()
+  local actor = db.actor
+  return not actor:is_talking() and level.main_input_receiver() == nil and not addons.surge.is_started() and
+    not addons.surge.is_started("psi_storm")
+end
+
+local function begin_dialog(npc)
+  local d = data()
+  d.state = "dialog"
+  run.npc_id = npc:id()
+  run.idle = 0
+  run.tries = run.tries + 1
+  log("dialog: try %d with %s", run.tries, tostring(npc:id()))
+  -- the talk may be switched off for the robber by his own scheme: it is not now
+  run.talk_was = npc:is_talk_enabled()
+  npc:enable_talk()
+  npc:set_start_dialog(DIALOG_START)
+  db.actor:run_talk_dialog(npc, true)
+end
+
+local function on_tick(name)
+  local d = data()
+  if not d or d.state == "idle" then
+    stop_tick()
+    return
+  end
+  local actor = db.actor
+  if not (actor and actor:alive()) or not gwd_mugging_rules.enabled() then
+    reset("actor or addon off", false)
+    return
+  end
+  local squad = get_squad()
+  if not squad then
+    reset("squad lost", false)
+    return
+  end
+  local level_id = gwd_mugging_rules.actor_level_id()
+  if level_id and game_vertex_level_id(squad.m_game_vertex_id) ~= level_id then
+    reset("another level", false)
+    return
+  end
+
+  run.ticks = run.ticks + 1
+  for _, npc in ipairs(online_members(squad)) do
+    make_peaceful(npc)
+  end
+
+  local commander = commander_of(squad)
+  local dist = commander and commander:position():distance_to(actor:position())
+
+  if d.state == "approach" then
+    if run.ticks > gwd_mugging_rules.cnum("settings", "approach_timeout", 120) then
+      -- a squad created by the addon is deleted, otherwise such squads pile up; the cooldown starts (done = true)
+      local spawned = run.spawned
+      reset("approach timeout", true)
+      if spawned and squad then
+        sim_squad.remove_squad(squad)
+      end
+      return
+    end
+    if commander and dist <= gwd_mugging_rules.cnum("settings", "talk_dist", 12) and ready_for_talk() then
+      begin_dialog(commander)
+    end
+  elseif d.state == "dialog" then
+    -- the window is open: nothing to do. No window for DIALOG_GRACE_TICKS ticks: the dialog was closed or never opened
+    if actor:is_talking() then
+      run.idle = 0
+    else
+      run.idle = run.idle + 1
+      if run.idle >= DIALOG_GRACE_TICKS then
+        if run.tries < gwd_mugging_rules.cnum("settings", "talk_retries", 3) then
+          d.state = "approach"
+          log("dialog is not open: back to the approach")
+        else
+          reset("dialog lost", false)
+        end
+      end
+    end
+  elseif d.state == "leaving" then
+    run.leave = run.leave + 1
+    local far = gwd_mugging_rules.cnum("settings", "leave_dist", 70)
+    if run.leave > gwd_mugging_rules.cnum("settings", "leave_timeout", 150) or (dist and dist >= far) or not commander then
+      log("the squad has left: the truce is over")
+      restore_all()
+      finish_state()
+    end
+  end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Recovery, callbacks, console
+----------------------------------------------------------------------------------------------------------------------
+-- After a load or a level change the controller is gone: a state that is not idle is closed, relations and squad are
+-- given back; the planner is started if the save has no timer
+local function actor_on_first_update()
+  local d = data()
+  if d and d.state ~= "idle" then
+    reset("recovery from state " .. d.state, false)
+  elseif d then
+    restore_all()
+  end
+  sweep_backup()
+  if addons.timer.remaining(TIMER_PLAN, {owner = ADDON_ID}) == nil then
+    addons.timer.start(TIMER_PLAN, gwd_mugging_rules.opt_period_sec(), {persistent = true, owner = ADDON_ID})
+  end
+end
+
+-- A robber that was offline during the truce gets his goodwill back when he goes online
+local function npc_on_net_spawn(npc)
+  local d = data()
+  if d and d.state == "idle" and d.rel_backup[tostring(npc:id())] ~= nil then
+    restore_npc(npc)
+  end
+end
+
+-- The player hit a robber of the running mugging: the truce is over, the whole squad fights (no paying and then
+-- shooting the robbers that walk away)
+local function npc_on_hit_callback(obj, amount, local_direction, who, bone_id)
+  local d = data()
+  if not d or d.state == "idle" or not obj or not who or not db.actor or who:id() ~= db.actor:id() then
+    return
+  end
+  local squad = get_squad()
+  if not squad then
+    return
+  end
+  local oid = obj:id()
+  for k in squad:squad_members() do
+    if k.id == oid then
+      log("the player hit the robber %s: fight", tostring(oid))
+      -- pass nil: the hit robber is not the commander of the dialog (end_talk uses run.npc_id)
+      outcome_fight(nil)
+      return
+    end
+  end
+end
+
+-- A dead robber leaves no record: his id may be taken by another npc later
+local function clear_backup(id)
+  local d = data()
+  if d and id then
+    d.rel_backup[tostring(id)] = nil
+  end
+end
+
+local function npc_on_death_callback(victim, who)
+  if victim then
+    clear_backup(victim:id())
+  end
+end
+
+-- Also covers the robbers that die offline (the squad is simulated)
+local function squad_on_npc_death(squad, npc, killer)
+  if npc then
+    clear_backup(npc.id)
+  end
+end
+
+local function cmd_start(args)
+  local ok, why = gwd_mugging_rules.can_mug(true)
+  if not ok then
+    log("gwd_mugging_start: not now (%s)", tostring(why))
+    news(string.format(game.translate_string("st_gwd_mug_cmd_refused"), tostring(why)))
+    return
+  end
+  local started, reason = start(true)
+  if not started then
+    log("gwd_mugging_start: not started (%s)", tostring(reason))
+    news(string.format(game.translate_string("st_gwd_mug_cmd_refused"), tostring(reason)))
+  end
+end
+
+local function cmd_reset(args)
+  reset("console", false)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Entry point
+----------------------------------------------------------------------------------------------------------------------
+-- on_load is called by the engine in every Lua state, before the menu and the PDA are built: registrations only
+function on_load(ctx)
+  log("on_load: version %s, path %s", ctx.version, ctx.path)
+
+  addons.options.register_tab({id = gwd_mugging_rules.OPT_TAB, order = OPT_TAB_ORDER})
+  local tab = gwd_mugging_rules.OPT_TAB
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_ENABLED, typ = "check", default = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_CHANCE, typ = "track", default = 8, min = 0, max = 100,
+    step = 1, value_display = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_PERIOD, typ = "track", default = 20, min = 5, max = 120,
+    step = 5, value_display = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_COOLDOWN, typ = "track", default = 24, min = 1, max = 72,
+    step = 1, value_display = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_MIN_MONEY, typ = "track", default = 2000, min = 0,
+    max = 20000, step = 500, value_display = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_DEMAND_PCT, typ = "track", default = 40, min = 10, max = 90,
+    step = 5, value_display = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_TAKE_ITEMS, typ = "check", default = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_TAKE_EQUIPPED, typ = "check", default = false})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_SAFE_RADIUS, typ = "track", default = 150, min = 0,
+    max = 400, step = 25, value_display = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_MAX_COMPANIONS, typ = "track", default = 2, min = 0, max = 8,
+    step = 1, value_display = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_SPAWN_NEW, typ = "check", default = true})
+  addons.options.register(tab, {id = gwd_mugging_rules.OPT_NIGHT_ONLY, typ = "check", default = false})
+
+  gwd_mugging_rules.init_state(ctx)
+
+  -- handlers of the timers are set in on_load: a persistent planner comes back from the save before the game starts
+  addons.timer.on(TIMER_PLAN, on_plan)
+  addons.timer.on(TIMER_TICK, on_tick)
+
+  addons.register_command("gwd_mugging_start", cmd_start, "st_gwd_mug_cmd_start_help")
+  addons.register_command("gwd_mugging_reset", cmd_reset, "st_gwd_mug_cmd_reset_help")
+end
+
+-- The engine calls on_game_start of every module of the addon before the save is loaded
+function on_game_start()
+  RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+  RegisterScriptCallback("npc_on_net_spawn", npc_on_net_spawn)
+  RegisterScriptCallback("npc_on_hit_callback", npc_on_hit_callback)
+  RegisterScriptCallback("npc_on_death_callback", npc_on_death_callback)
+  RegisterScriptCallback("squad_on_npc_death", squad_on_npc_death)
+end
+
+-- End of the Lua state and addon_reload: subscriptions are removed by the engine; we stop the timers, give the robbers
+-- their relations back and release the squad (no scripted_target is left)
+function on_unload(ctx)
+  UnregisterScriptCallback("actor_on_first_update", actor_on_first_update)
+  UnregisterScriptCallback("npc_on_net_spawn", npc_on_net_spawn)
+  UnregisterScriptCallback("npc_on_hit_callback", npc_on_hit_callback)
+  UnregisterScriptCallback("npc_on_death_callback", npc_on_death_callback)
+  UnregisterScriptCallback("squad_on_npc_death", squad_on_npc_death)
+  if db.actor and alife() and data() then
+    reset("unload", false)
+  else
+    finish_state()
+  end
+  -- the persistent planner timer stays (as in the save): on_load of the new code sets the handler again
+  stop_tick()
+  gwd_mugging_dialog.on_unload()
+  gwd_mugging_rules.on_unload()
+end

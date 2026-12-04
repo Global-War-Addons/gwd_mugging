@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- XMLOverride patch of gameplay\info_portions.xml of the addon gwd_mugging: the topic "what do you want?" goes to the
+     info portion global_dialogs (its dialogs are available with any partner; who sees it is decided by the condition
+     gwd_mugging_dialog.can_reopen - only the robber of the running mugging). The player gets the portion at the
+     first update; the list is read at every talk - works in old saves too. -->
+<game_information_portions>
+  <info_portion id="global_dialogs">
+    <dialog override="add">gwd_mugging_reopen</dialog>
+  </info_portion>
+</game_information_portions>

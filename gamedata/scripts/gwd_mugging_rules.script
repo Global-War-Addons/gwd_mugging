@@ -1,0 +1,527 @@
+-- gwd_mugging_rules - options, save data, config (gwd_mugging.ltx) and the pure rules of the addon: when a mugging may
+-- start, what the robbers demand, what the haggle chance is, how the demand is taken.
+--
+-- Nothing here touches squads or dialogs: gwd_mugging_main runs the squads, gwd_mugging_dialog is the dialog glue.
+-- Save data (addons.state, key gwd_mugging):
+--   last_done   - CTime table of the end of the last mugging (the global cooldown)
+--   squad_done  - {[squad id as string] = CTime table}: the cooldown of a squad
+--   state       - "idle" | "approach" | "dialog" | "leaving"
+--   squad_id    - the squad of the active mugging
+--   rel_backup  - {[npc id as string] = {g = personal goodwill, section, name, t = CTime table, fight = bool}}: what to
+--                 give back to the robbers when the truce ends (section and name are checked: an id may be reused);
+--                 fight = true: the personal enmity of a refusal, given back later (a rest time or a return online)
+-- Time is stored only as CTime tables (utils.CTime_to_table).
+
+local ADDON_ID = "gwd_mugging"
+local CONFIG_FILE = "gwd_mugging\\gwd_mugging.ltx"
+
+-- Options tab and option ids (addons.options.get key: "<tab>:<id>")
+OPT_TAB = "gwd_mugging"
+OPT_ENABLED = "gwd_mugging_enabled"
+OPT_CHANCE = "gwd_mugging_chance"          -- percent per planner tick
+OPT_PERIOD = "gwd_mugging_period"          -- game minutes between planner ticks
+OPT_COOLDOWN = "gwd_mugging_cooldown"      -- game hours after any outcome
+OPT_MIN_MONEY = "gwd_mugging_min_money"
+OPT_DEMAND_PCT = "gwd_mugging_demand_pct"  -- share of the money of the player
+OPT_TAKE_ITEMS = "gwd_mugging_take_items"
+OPT_TAKE_EQUIPPED = "gwd_mugging_take_equipped"
+OPT_SAFE_RADIUS = "gwd_mugging_safe_radius"
+OPT_MAX_COMPANIONS = "gwd_mugging_max_companions"
+OPT_SPAWN_NEW = "gwd_mugging_spawn_new"
+OPT_NIGHT_ONLY = "gwd_mugging_night_only"
+
+-- Slots of the equipment of the actor (as utils.take_actor_items): the items there are "worn", not loot
+local EQUIPMENT_SLOTS = {1, 2, 3, 5, 7, 8, 9, 10, 11, 12, 13, 14}
+
+local st -- save object (addons.state)
+
+local function log(fmt, ...)
+  utils.debug("[addon:" .. ADDON_ID .. "] rules: " .. fmt, ...)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Options
+----------------------------------------------------------------------------------------------------------------------
+function opt(id)
+  return addons.options.get(OPT_TAB .. ":" .. id)
+end
+
+function enabled()
+  return opt(OPT_ENABLED) ~= false
+end
+
+local function opt_num(id, def)
+  local v = tonumber(opt(id))
+  if v == nil then
+    return def
+  end
+  return v
+end
+
+function opt_chance()
+  return math.max(0, math.min(100, opt_num(OPT_CHANCE, 8)))
+end
+
+function opt_period_sec()
+  return math.max(1, math.floor(opt_num(OPT_PERIOD, 20))) * 60
+end
+
+function opt_cooldown_sec()
+  return math.max(0, opt_num(OPT_COOLDOWN, 24)) * 3600
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Save data
+----------------------------------------------------------------------------------------------------------------------
+-- Called from on_load of the addon: one save object per Lua state
+function init_state(ctx)
+  st = addons.state(ctx.id, {
+    version = 1,
+    default = function()
+      return {state = "idle", squad_done = {}, rel_backup = {}}
+    end
+  })
+end
+
+-- Take data() every time: after load_state it is another table. Fields are completed: the block may be older
+function data()
+  if not st then
+    return nil
+  end
+  local d = st:data()
+  d.state = d.state or "idle"
+  d.squad_done = d.squad_done or {}
+  d.rel_backup = d.rel_backup or {}
+  return d
+end
+
+local function seconds_since(t)
+  if type(t) ~= "table" then
+    return nil
+  end
+  return game.get_game_time():diffSec(utils.CTime_from_table(t))
+end
+
+function now_table()
+  return utils.CTime_to_table(game.get_game_time())
+end
+
+-- Age of a CTime table in game seconds (nil if it is not a table)
+function age_sec(t)
+  return seconds_since(t)
+end
+
+-- The global cooldown is over (or there was no mugging yet)
+function cooldown_over()
+  local d = data()
+  local s = d and seconds_since(d.last_done)
+  return s == nil or s >= opt_cooldown_sec()
+end
+
+-- The squad was not used for a mugging lately (squad_cooldown_hours of the config)
+function squad_ready(squad_id)
+  local d = data()
+  local s = d and seconds_since(d.squad_done[tostring(squad_id)])
+  return s == nil or s >= cnum("settings", "squad_cooldown_hours", 48) * 3600
+end
+
+function mark_squad_done(squad_id)
+  local d = data()
+  if not d then
+    return
+  end
+  d.squad_done[tostring(squad_id)] = now_table()
+  -- the table must not grow for ever: keep the records that still matter (not older than the squad cooldown)
+  local limit = cnum("settings", "squad_cooldown_hours", 48) * 3600
+  for key, t in pairs(d.squad_done) do
+    local s = seconds_since(t)
+    if s == nil or s > limit then
+      d.squad_done[key] = nil
+    end
+  end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Config
+----------------------------------------------------------------------------------------------------------------------
+local function cfg()
+  return utils.ini_cached(CONFIG_FILE)
+end
+
+function cnum(section, key, def)
+  local ini = cfg()
+  if ini:section_exist(section) and ini:line_exist(section, key) then
+    return ini:r_float_ex(section, key, def)
+  end
+  return def
+end
+
+function cstr(section, key, def)
+  local ini = cfg()
+  if ini:section_exist(section) and ini:line_exist(section, key) then
+    return ini:r_string_ex(section, key) or def
+  end
+  return def
+end
+
+-- "a, b ,c" -> {"a", "b", "c"} (empty items skipped)
+function split_list(text)
+  local out = {}
+  for item in string.gmatch(text or "", "[^,]+") do
+    item = string.gsub(item, "^%s+", "")
+    item = string.gsub(item, "%s+$", "")
+    if item ~= "" then
+      out[#out + 1] = item
+    end
+  end
+  return out
+end
+
+local function set_of(text)
+  local set = {}
+  for _, v in ipairs(split_list(text)) do
+    set[v] = true
+  end
+  return set
+end
+
+-- Factions of the robbers (a custom faction_N too: nothing is hard coded here)
+function robber_factions()
+  return split_list(cstr("settings", "factions", "bandit, renegade"))
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Places where nobody robs the player
+----------------------------------------------------------------------------------------------------------------------
+function actor_level_id()
+  local se_actor = alife() and alife():actor()
+  if not se_actor then
+    return nil
+  end
+  return game_vertex_level_id(se_actor.m_game_vertex_id)
+end
+
+function level_is_safe()
+  local name = level.name()
+  if set_of(cstr("settings", "safe_levels", ""))[name] then
+    return true
+  end
+  -- the laboratories of the base (sim_tables.labs: level ids)
+  local id = actor_level_id()
+  local labs = sim_tables and sim_tables.labs
+  if id and labs then
+    for _, lab in ipairs(labs) do
+      if lab == id then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Positions of the bases and of the smarts with a trader of the level: {level_id, complete, list = {vector...}}
+local safe_cache = nil
+
+local function safe_points(level_id)
+  if safe_cache and safe_cache.level_id == level_id and safe_cache.complete then
+    return safe_cache.list
+  end
+  local list = {}
+  local ids, complete = utils.level_bases(level_id)
+  for _, id in ipairs(ids) do
+    local smart = alife_object(id)
+    if smart then
+      list[#list + 1] = smart.position
+    end
+  end
+  -- smarts with a trader: the trader is not always on a base (a hired one, a camp of a faction)
+  local traders = utils.level_smarts(level_id, function(smart)
+    return addons.squads.service(smart.id, "trader") ~= nil
+  end)
+  for _, id in ipairs(traders) do
+    local smart = alife_object(id)
+    if smart then
+      list[#list + 1] = smart.position
+    end
+  end
+  safe_cache = {level_id = level_id, complete = complete, list = list}
+  return list
+end
+
+-- The actor is within the safe radius of a base or of a trader
+function near_safe_point()
+  local radius = opt_num(OPT_SAFE_RADIUS, 150)
+  if radius <= 0 or not db.actor then
+    return false
+  end
+  local id = actor_level_id()
+  if not id then
+    return false
+  end
+  local pos = db.actor:position()
+  for _, p in ipairs(safe_points(id)) do
+    if pos:distance_to(p) <= radius then
+      return true
+    end
+  end
+  return false
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Inventory of the actor: what can be taken
+----------------------------------------------------------------------------------------------------------------------
+local function actor_slot_ids()
+  local ids = {}
+  for i = 1, #EQUIPMENT_SLOTS do
+    local item = db.actor:item_in_slot(EQUIPMENT_SLOTS[i])
+    if item then
+      ids[item:id()] = true
+    end
+  end
+  return ids
+end
+
+local function is_quest_section(ini, section)
+  return ini:r_bool_ex(section, "quest_item", false) == true or ini:r_bool_ex(section, "gw_task_item", false) == true
+end
+
+-- Valuable things of the backpack that may be demanded: {{item = game_object, id, section, cost}...} sorted by the
+-- price, the dearest first. The rules (items section of the config): the price floor, never_classes / never_sections.
+-- Never: quest items (quest_item / gw_task_item - the tasks must not break), the worn equipment and the belt unless
+-- the option "take equipped" is on.
+function eligible_items()
+  local out = {}
+  if not db.actor then
+    return out
+  end
+  local ini = system_ini()
+  local min_cost = cnum("items", "min_cost", 1500)
+  local never_classes = set_of(cstr("items", "never_classes", "D_PDA"))
+  local never_sections = set_of(cstr("items", "never_sections", ""))
+  local take_equipped = opt(OPT_TAKE_EQUIPPED) == true
+  local equipped = not take_equipped and actor_slot_ids() or nil
+  local verdict = {} -- section -> may it be taken at all (the sections do not change)
+  db.actor:iterate_inventory(function(_, item)
+    local section = item:section()
+    local ok = verdict[section]
+    if ok == nil then
+      ok = not never_sections[section] and not never_classes[ini:r_string_ex(section, "class") or ""] and
+        not is_quest_section(ini, section)
+      verdict[section] = ok
+    end
+    if not ok then
+      return
+    end
+    if equipped and (equipped[item:id()] or db.actor:is_on_belt(item)) then
+      return
+    end
+    local cost = item:cost()
+    if cost >= min_cost then
+      out[#out + 1] = {item = item, id = item:id(), section = section, cost = cost}
+    end
+  end, nil)
+  table.sort(out, function(a, b)
+    if a.cost ~= b.cost then
+      return a.cost > b.cost
+    end
+    return a.id < b.id
+  end)
+  return out
+end
+
+local function eligible_value()
+  local sum = 0
+  for _, e in ipairs(eligible_items()) do
+    sum = sum + e.cost
+  end
+  return sum
+end
+
+-- The player has something to rob: money above the option floor, or enough valuable things (if things are taken)
+function has_something_to_take()
+  if not db.actor then
+    return false
+  end
+  if db.actor:money() >= opt_num(OPT_MIN_MONEY, 2000) then
+    return true
+  end
+  return opt(OPT_TAKE_ITEMS) == true and eligible_value() >= cnum("settings", "min_items_value", 1000)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The demand
+----------------------------------------------------------------------------------------------------------------------
+-- What the robbers want right now: {money = n, items = {{id, section, cost}...}, items_value = n}. Money: a share of
+-- the money (option), not less than money.min_demand and never more than the player has. Things: the dearest ones, up to
+-- items.max_items pieces and items.value_pct percent of the value of everything that may be taken.
+function calc_demand()
+  local demand = {money = 0, items = {}, items_value = 0}
+  if not db.actor then
+    return demand
+  end
+  local have = math.floor(db.actor:money())
+  local want = math.floor(have * opt_num(OPT_DEMAND_PCT, 40) / 100)
+  want = math.max(want, math.floor(cnum("money", "min_demand", 300)))
+  demand.money = math.min(have, want)
+
+  if opt(OPT_TAKE_ITEMS) == true then
+    local list = eligible_items()
+    local total = 0
+    for _, e in ipairs(list) do
+      total = total + e.cost
+    end
+    local target = total * cnum("items", "value_pct", 35) / 100
+    local max_items = math.max(0, math.floor(cnum("items", "max_items", 3)))
+    local sum = 0
+    for _, e in ipairs(list) do
+      if #demand.items >= max_items then
+        break
+      end
+      -- an item dearer than what is left of the target is skipped: the robbers do not take half of a backpack
+      if sum + e.cost <= target then
+        demand.items[#demand.items + 1] = {id = e.id, section = e.section, cost = e.cost}
+        sum = sum + e.cost
+      end
+    end
+    demand.items_value = sum
+  end
+  return demand
+end
+
+function demand_is_empty(demand)
+  return demand == nil or (demand.money <= 0 and #demand.items == 0)
+end
+
+-- The haggle succeeded: the demand shrinks (money and the number of things by haggle.discount; the dearest thing goes
+-- first)
+function discount_demand(demand)
+  local k = cnum("haggle", "discount", 0.6)
+  demand.money = math.floor(demand.money * k)
+  local keep = math.floor(#demand.items * k)
+  local drop = #demand.items - keep
+  local sum = 0
+  local kept = {}
+  for i = drop + 1, #demand.items do
+    kept[#kept + 1] = demand.items[i]
+    sum = sum + demand.items[i].cost
+  end
+  demand.items = kept
+  demand.items_value = sum
+end
+
+-- Chance of a successful haggle: base + a step per rank_unit of the rank of the player over the robber, clamped
+function haggle_chance(npc)
+  local diff = 0
+  if npc and db.actor then
+    diff = (db.actor:character_rank() - npc:character_rank()) / math.max(1, cnum("haggle", "rank_unit", 300))
+  end
+  local p = cnum("haggle", "base_chance", 0.35) + cnum("haggle", "rank_step", 0.1) * diff
+  return math.max(cnum("haggle", "min_chance", 0.1), math.min(cnum("haggle", "max_chance", 0.8), p))
+end
+
+-- Text of the demand for the news: money and the names of the things (all of it through string ids)
+function demand_text(demand)
+  local parts = {}
+  if demand.money > 0 then
+    parts[#parts + 1] = string.format(game.translate_string("st_gwd_mug_money"), demand.money)
+  end
+  if #demand.items > 0 then
+    local names = {}
+    for _, e in ipairs(demand.items) do
+      names[#names + 1] = e.section
+    end
+    parts[#parts + 1] = addons.tasks.names_text(names)
+  end
+  if #parts == 0 then
+    return game.translate_string("st_gwd_mug_nothing")
+  end
+  return table.concat(parts, "; ")
+end
+
+-- Take the demand from the player: the money and the things go to the robber npc (killing him gives them back, so it
+-- is not a farm). Returns the money taken and the number of things taken; the things are chosen by the ids of the demand
+function take_demand(demand, npc)
+  local got_money, got_items = 0, 0
+  if not (db.actor and npc) then
+    return got_money, got_items
+  end
+  got_money = math.min(demand.money, math.floor(db.actor:money()))
+  if got_money > 0 then
+    db.actor:transfer_money(got_money, npc)
+  end
+  if #demand.items > 0 then
+    local ids = {}
+    for _, e in ipairs(demand.items) do
+      ids[e.id] = true
+    end
+    local opts = {skip_quest = true}
+    if opt(OPT_TAKE_EQUIPPED) ~= true then
+      opts.skip_equipped = true
+    end
+    got_items = utils.take_actor_items(nil, #demand.items, npc, function(item)
+      return ids[item:id()] == true
+    end, opts)
+  end
+  return got_money, got_items
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- May a mugging start now
+----------------------------------------------------------------------------------------------------------------------
+-- force = true skips the dice, the night rule, the cooldown and the wealth check (the console command); everything
+-- that protects the game (a fight, a surge, a window, a base, a laboratory) stays. Returns true or false, reason
+function can_mug(force)
+  if not enabled() then
+    return false, "disabled"
+  end
+  local actor = db.actor
+  if not (actor and actor:alive()) then
+    return false, "no actor"
+  end
+  local d = data()
+  if not d or d.state ~= "idle" then
+    return false, "busy"
+  end
+  if gw_game_modes and gw_game_modes.special and gw_game_modes.special() then
+    return false, "special mode"
+  end
+  if level_is_safe() then
+    return false, "safe level"
+  end
+  if addons.surge.is_started() or addons.surge.is_started("psi_storm") then
+    return false, "surge"
+  end
+  if actor:best_enemy() ~= nil then
+    return false, "in a fight"
+  end
+  if actor:is_talking() or level.main_input_receiver() ~= nil then
+    return false, "a window is open"
+  end
+  if addons.companions.count() > opt_num(OPT_MAX_COMPANIONS, 2) then
+    return false, "too many companions"
+  end
+  if near_safe_point() then
+    return false, "near a base"
+  end
+  if not force then
+    if not cooldown_over() then
+      return false, "cooldown"
+    end
+    if opt(OPT_NIGHT_ONLY) == true then
+      local h = level.get_time_hours()
+      if h >= 6 and h < 21 then
+        return false, "day"
+      end
+    end
+    if not has_something_to_take() then
+      return false, "nothing to take"
+    end
+  end
+  return true
+end
+
+-- Reset of the caches: the next planner tick reads the world again
+function on_unload()
+  safe_cache = nil
+  st = nil
+end

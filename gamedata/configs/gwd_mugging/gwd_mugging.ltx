@@ -1,0 +1,56 @@
+; Rules of the addon gwd_mugging (robbery). UTF-8 without BOM, LF. Comments are from ";" to the end of the line
+; ("//" is not written: the engine cuts it everywhere). Player-facing text is not here: only string ids in text\<lang>\.
+; Change it with a DLTX patch mod_gwd_mugging_<name>.ltx, example: [settings] factions = bandit, renegade, killer.
+; The options of the player (chance, period, cooldown, the share of the money, things on/off ...) are in the options tab.
+
+[settings]
+; factions of the robbers, a comma separated list of the community ids (custom factions faction_1..faction_10 too).
+; A faction that is a friend of the faction of the player never robs him
+factions            = bandit, renegade
+; seconds of REAL time the squad has to reach the player before it is let go
+approach_timeout    = 120
+; the distance (m) from the commander to the player at which the talk starts
+talk_dist           = 12
+; search of an existing squad: not closer than search_min and not farther than search_max (m)
+search_min          = 60
+search_max          = 300
+; a new squad is spawned at a smart spawn_min .. spawn_max (m) from the player (option "spawn new squads")
+spawn_min           = 80
+spawn_max           = 300
+; after a robbery the squad walks away; the truce lasts until it is leave_dist (m) away or leave_timeout seconds pass
+leave_dist          = 70
+leave_timeout       = 150
+; how many times the talk is opened again if the window did not appear / was closed before the end
+talk_retries        = 3
+; one squad is not used again for this many game hours
+squad_cooldown_hours = 48
+; the player with money below the option floor is robbed only if the things he carries cost at least this
+min_items_value     = 1000
+; levels where nobody robs the player (the laboratories of sim_tables.labs are always safe)
+safe_levels         = l03u_agr_underground, l04u_labx18, l08u_brainlab, l10u_bunker, l12u_sarcofag, l12u_control_monolith, jupiter_underground, labx8
+
+[money]
+; the demand is a share of the money (option "demand percent"), not less than this; never more than the player has
+min_demand          = 300
+
+[items]
+; things are taken only if the option "take things" is on. What the robbers take: the dearest things, up to max_items
+; pieces and value_pct percent of the price of everything that may be taken. Never taken: quest items, the worn
+; equipment and the belt (unless the option "take equipped" is on), the classes and sections below
+min_cost            = 1500
+max_items           = 3
+value_pct           = 35
+; classes (the key "class" of the section) that are never taken
+never_classes       = D_PDA
+; sections that are never taken, a comma separated list
+never_sections      =
+
+[haggle]
+; chance of a successful haggle = base_chance + rank_step per rank_unit of the rank of the player over the robber,
+; kept between min_chance and max_chance. A success: money and the number of things x discount
+base_chance         = 0.35
+rank_unit           = 300
+rank_step           = 0.1
+min_chance          = 0.1
+max_chance          = 0.8
+discount            = 0.6
