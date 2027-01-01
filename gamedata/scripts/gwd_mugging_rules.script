@@ -198,7 +198,7 @@ function actor_level_id()
   if not se_actor then
     return nil
   end
-  return game_vertex_level_id(se_actor.m_game_vertex_id)
+  return utils.game_vertex_level_id(se_actor.m_game_vertex_id)
 end
 
 function level_is_safe()
